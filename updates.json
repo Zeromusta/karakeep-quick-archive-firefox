@@ -53,6 +53,10 @@
         {
           "version": "1.4.2",
           "update_link": "https://github.com/Zeromusta/karakeep-quick-archive-firefox/releases/download/v1.4.2/karakeep-quick-archive-firefox-1.4.2.xpi"
+        },
+        {
+          "version": "1.5.0",
+          "update_link": "https://github.com/Zeromusta/karakeep-quick-archive-firefox/releases/download/v1.5.0/karakeep-quick-archive-firefox-1.5.0.xpi"
         }
       ]
     }
