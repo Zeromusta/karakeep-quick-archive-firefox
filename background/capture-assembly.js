@@ -1,4 +1,4 @@
-import { imageDataUrlToBlob, withTimeout } from "../shared/capture.js";
+import { ASSEMBLY_TIMEOUT_MS, imageDataUrlToBlob, withTimeout } from "../shared/capture.js";
 
 export async function assembleCapture(capture) {
   if (!capture.snapshot && !capture.bannerUrls) return; // Already assembled / older queue item.
@@ -13,9 +13,10 @@ export async function assembleCapture(capture) {
     frame.src = browser.runtime.getURL("background/capture-processor.html");
     document.body.append(frame);
     await withTimeout(loaded, 5000, "Archive processor did not load");
-    const result = await withTimeout(frame.contentWindow.assemble(capture), 45_000, "Archive assembly timed out");
+    const result = await withTimeout(frame.contentWindow.assemble(capture), ASSEMBLY_TIMEOUT_MS, "Archive assembly timed out");
     if (result.html) capture.html = new Blob([result.html], { type: "text/html" });
     capture.mode = result.mode;
+    if (result.resources) capture.resources = result.resources;
     capture.banner = result.banner ? imageDataUrlToBlob(result.banner) : capture.screenshot;
     capture.issues.push(...result.issues);
   } catch (error) {

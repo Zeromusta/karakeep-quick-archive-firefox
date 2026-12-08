@@ -8,7 +8,7 @@ import { archiveWithCapture } from "../background/capture-upload.js";
 import { createProcessingItem, failProcessingItem, retryManualReviewItem } from "../background/history-store.js";
 import { createBrowserMock } from "./helpers/browser-mock.js";
 import { assembleCapture } from "../background/capture-assembly.js";
-import { imageDataUrlToBlob, readLimitedResponse } from "../shared/capture.js";
+import { imageDataUrlToBlob, promoteDeferredImages, readLimitedResponse } from "../shared/capture.js";
 
 const tab = { id: 1, windowId: 1, active: true, url: "https://shop.example/product", title: "Product" };
 const image = "data:image/png;base64,aGVsbG8=";
@@ -166,7 +166,7 @@ test("tag failure retains bookmark ID and retries without uploading snapshot aga
   await deleteCapture(captureId);
 });
 
-test("screenshot attachment failure keeps the snapshot and adds the review tag", async () => {
+test("screenshot attachment failure keeps the snapshot without a review tag", async () => {
   setupUpload();
   const captureId = crypto.randomUUID();
   await putCapture(captureId, { mode: "full", issues: [], html: new Blob(["page"]), screenshot: imageDataUrlToBlob(image) });
@@ -180,12 +180,12 @@ test("screenshot attachment failure keeps the snapshot and adds the review tag",
   };
   const result = await archiveWithCapture({ ...tab, captureId });
   assert.equal(result.captureMode, "full");
-  assert.ok(tagged);
+  assert.equal(tagged, false);
   assert.match(result.captureIssues.join(), /Screenshot/);
   await deleteCapture(captureId);
 });
 
-test("closed-history saves get the review tag without accessing the old page", async () => {
+test("intentional closed-history saves are not tagged and never access the old page", async () => {
   setupUpload();
   let tagged = false;
   globalThis.fetch = async (url) => {
@@ -196,7 +196,95 @@ test("closed-history saves get the review tag without accessing the old page", a
   const result = await archiveWithCapture(tab);
   assert.equal(result.captureMode, "url");
   assert.equal(browser.__mock.localState.archiveWarning, undefined);
+  assert.equal(tagged, false);
+});
+
+test("URL saves after a failed local capture keep the review tag", async () => {
+  setupUpload();
+  let tagged = false;
+  globalThis.fetch = async (url) => {
+    if (url.endsWith("/tags")) { tagged = true; return response({}); }
+    return response({ id: "bm" }, 201);
+  };
+  await archiveWithCapture({ ...tab, captureIssues: ["Could not store local capture; saved URL only"] });
   assert.ok(tagged);
+});
+
+test("full archives are tagged only when most resources failed", async () => {
+  for (const [resources, expected] of [[{ attempted: 20, failed: 2 }, false], [{ attempted: 20, failed: 5 }, false], [{ attempted: 6, failed: 3 }, true]]) {
+    setupUpload();
+    const captureId = crypto.randomUUID();
+    await putCapture(captureId, { mode: "full", issues: [`${resources.failed} of ${resources.attempted} page resources could not be captured`], resources, html: new Blob(["page"]) });
+    let tagged = false;
+    globalThis.fetch = async (url) => {
+      if (url.endsWith("/tags")) { tagged = true; return response({}); }
+      return response({ id: "bm" }, 201);
+    };
+    const result = await archiveWithCapture({ ...tab, captureId });
+    assert.equal(tagged, expected, JSON.stringify(resources));
+    assert.match(result.captureIssues.join(), /resources/);
+    await deleteCapture(captureId);
+  }
+});
+
+test("a clean full re-archive removes stale review tags from the existing bookmark", async () => {
+  setupUpload();
+  const captureId = crypto.randomUUID();
+  await putCapture(captureId, { mode: "full", issues: [], html: new Blob(["page"]) });
+  const tagCalls = [];
+  globalThis.fetch = async (url, options) => {
+    if (url.endsWith("/tags")) { tagCalls.push({ method: options.method, body: JSON.parse(options.body) }); return response({}); }
+    return response({ id: "bm" }, 200);
+  };
+  await archiveWithCapture({ ...tab, captureId });
+  assert.deepEqual(tagCalls, [{ method: "DELETE", body: { tags: [{ tagName: "capture-incomplete" }, { tagName: "only-url" }] } }]);
+  await deleteCapture(captureId);
+});
+
+test("text-only archives are tagged and never untagged", async () => {
+  setupUpload();
+  const captureId = crypto.randomUUID();
+  await putCapture(captureId, { mode: "text", issues: ["Page snapshot exceeded 32 MB"], html: new Blob(["page"]) });
+  const methods = [];
+  globalThis.fetch = async (url, options) => {
+    if (url.endsWith("/tags")) { methods.push(options.method); return response({}); }
+    return response({ id: "bm" }, 200);
+  };
+  await archiveWithCapture({ ...tab, captureId });
+  assert.deepEqual(methods, ["POST"]);
+  await deleteCapture(captureId);
+});
+
+function fakeImage(attributes) {
+  return { getAttribute: (name) => attributes[name] ?? null };
+}
+
+test("unloaded lazy images are pointed at their real source before assembly", () => {
+  const imgs = [
+    fakeImage({ "data-single-file-image": "0", src: "data:image/gif;base64,R0lGOD", "data-src": "/real.jpg" }),
+    fakeImage({ "data-single-file-image": "1", src: "https://cdn.example/below-fold.jpg", loading: "lazy" }),
+    fakeImage({ "data-single-file-image": "2", src: "https://cdn.example/loaded.jpg" }),
+    fakeImage({ "data-single-file-image": "3", src: "https://cdn.example/hidden.jpg", "data-src": "/hidden.jpg" }),
+    fakeImage({ "data-single-file-image": "4", src: "https://cdn.example/pixel.gif" }),
+    fakeImage({ "data-single-file-image": "5", src: "data:,", "data-srcset": "/small.jpg 400w, /large.jpg 1200w" })
+  ];
+  const state = { images: [
+    { currentSrc: "data:image/gif;base64,R0lGOD", size: { pxWidth: 600, pxHeight: 400 }, replaceable: true },
+    { currentSrc: "", size: { pxWidth: 0, pxHeight: 0 } },
+    { currentSrc: "https://cdn.example/loaded.jpg", size: { pxWidth: 600, pxHeight: 400 } },
+    { currentSrc: "data:," },
+    { currentSrc: "https://cdn.example/pixel.gif", size: { pxWidth: 0, pxHeight: 0 } },
+    { currentSrc: "", size: { pxWidth: 0, pxHeight: 0 } }
+  ] };
+  const doc = { querySelectorAll: () => imgs };
+  assert.equal(promoteDeferredImages(doc, state, "https://shop.example/product"), 3);
+  assert.deepEqual(state.images[0], { currentSrc: "https://shop.example/real.jpg" });
+  assert.deepEqual(state.images[1], { currentSrc: "https://cdn.example/below-fold.jpg" });
+  assert.equal(state.images[2].size.pxWidth, 600);
+  assert.equal(state.images[3].currentSrc, "data:,");
+  assert.equal(state.images[4].currentSrc, "https://cdn.example/pixel.gif");
+  assert.ok(state.images[4].size);
+  assert.equal(state.images[5].currentSrc, "https://shop.example/large.jpg");
 });
 
 test("manual retry preserves capture and destination; cleanup retains pending captures", async () => {

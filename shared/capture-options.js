@@ -4,6 +4,6 @@ export const captureOptions = {
   compressHTML: true, blockScripts: true, blockVideos: true, blockAudios: true,
   removeFrames: true, removeAlternativeFonts: true, removeAlternativeMedias: true,
   removeAlternativeImages: true, groupDuplicateImages: true,
-  maxResourceSizeEnabled: true, maxResourceSize: 8, networkTimeout: 8000,
+  maxResourceSizeEnabled: true, maxResourceSize: 8, networkTimeout: 15000,
   loadDeferredImages: false, saveOriginalURLs: true
 };

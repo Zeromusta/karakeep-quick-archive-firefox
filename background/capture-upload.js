@@ -1,8 +1,8 @@
 import { showArchiveWarning } from "../shared/icon-theme.js";
 import { assembleCapture } from "./capture-assembly.js";
-import { CAPTURE_TAG } from "../shared/capture.js";
+import { CAPTURE_TAG, URL_ONLY_TAG, isCaptureGap } from "../shared/capture.js";
 import { getCapture, putCapture } from "./capture-store.js";
-import { addCaptureReviewTag, archiveBookmark, attachCaptureImage, uploadCaptureImage, uploadPageArchive, waitForImageProcessing } from "./karakeep-client.js";
+import { addCaptureReviewTag, archiveBookmark, attachCaptureImage, removeBookmarkTags, uploadCaptureImage, uploadPageArchive, waitForImageProcessing } from "./karakeep-client.js";
 
 export async function archiveWithCapture(item) {
   const stored = item.captureId ? await getCapture(item.captureId) : null;
@@ -63,9 +63,18 @@ export async function archiveWithCapture(item) {
     }
   }
   capture.issues = [...new Set(capture.issues)];
-  if (capture.issues.length && !capture.tagged) {
-    await addCaptureReviewTag(capture.result.bookmarkId, CAPTURE_TAG);
-    capture.tagged = true;
+  // Only real gaps get the Karakeep review tag; minor issues stay in the popup.
+  const intentionalUrlSave = !item.captureId && !item.captureIssues;
+  if (isCaptureGap(capture, { intentionalUrlSave })) {
+    if (!capture.tagged) {
+      await addCaptureReviewTag(capture.result.bookmarkId, CAPTURE_TAG);
+      capture.tagged = true;
+      await checkpoint();
+    }
+  } else if (capture.mode === "full" && capture.result.status === "skipped" && !capture.untagged) {
+    // A full archive replaced an existing bookmark: clear tags from older captures.
+    try { await removeBookmarkTags(capture.result.bookmarkId, [CAPTURE_TAG, URL_ONLY_TAG]); } catch { /* Best effort. */ }
+    capture.untagged = true;
     await checkpoint();
   }
   return { ...capture.result, captureMode: capture.mode, captureIssues: capture.issues };

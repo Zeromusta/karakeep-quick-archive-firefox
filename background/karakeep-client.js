@@ -86,6 +86,10 @@ export async function addCaptureReviewTag(bookmarkId, tag) {
   await captureRequest(`/api/v1/bookmarks/${encodeURIComponent(bookmarkId)}/tags`, "POST", { tags: [{ tagName: tag }] });
 }
 
+export async function removeBookmarkTags(bookmarkId, tags) {
+  await captureRequest(`/api/v1/bookmarks/${encodeURIComponent(bookmarkId)}/tags`, "DELETE", { tags: tags.map((tagName) => ({ tagName })) });
+}
+
 async function captureRequest(path, method, body) {
   const settings = await getSettings();
   validateReadySettings(settings);

@@ -17,9 +17,13 @@ closes the tab. Designed to make "archive this tab" feel as cheap as
   **…** during the brief live capture. Keep the tab selected until it closes;
   slow image/style downloads no longer hold the tab open.
 - **Capture fallback**: if the full snapshot fails, tries rendered text, then
-  saves the URL. Partial captures and URL-only saves get the
-  **capture-incomplete** tag in Karakeep; hover **Capture needs review** in the
-  popup for the reason. Saving an already closed history entry is URL-only.
+  saves the URL. Real gaps get the **capture-incomplete** tag in Karakeep:
+  text-only or URL-only fallbacks, a rejected snapshot upload, or an archive
+  where most page resources (at least 3, and at least half) could not be
+  downloaded. Minor issues (a few missing resources, no page image or
+  screenshot, Karakeep's own recrawl failing) are not tagged; hover
+  **Capture needs review** in the popup for every reason. Deliberately saving
+  an already closed history entry is URL-only and is not tagged.
 - **Archive into a list**: press `Ctrl+Cmd+E` (macOS) or `Ctrl+Alt+E`
   (Windows/Linux) to open a list picker over the current page (the page
   dims behind it). Pick **Favourites** or any manual Karakeep list by
@@ -127,8 +131,9 @@ building. Rebuild and click **Reload** after changing capture code.
 Karakeep 0.33.2's SingleFile and asset APIs are the compatibility baseline.
 Existing bookmarks receive a refreshed snapshot and image attachments; notes,
 lists and tags are preserved. History's **Skipped** label means the URL already
-existed, even though its capture was refreshed. Review tags are not removed
-on later saves automatically.
+existed, even though its capture was refreshed. Review tags are removed
+when a later save of the same URL produces a clean full archive:
+**capture-incomplete** and **only-url** are then removed from the bookmark.
 
 The extension freezes SingleFile's live DOM state (including canvas, form and
 shadow-root data) and stores it with the screenshot in IndexedDB before closing.

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Karakeep Quick Archive",
-  "version": "1.4.2",
+  "version": "1.5.0",
   "description": "Quickly capture and close the current tab, then build its page archive, screenshot and banner in the background. Flag incomplete captures.",
   "browser_specific_settings": {
     "gecko": {
