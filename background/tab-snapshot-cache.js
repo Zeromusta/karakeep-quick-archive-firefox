@@ -85,10 +85,6 @@ export function getCachedTabIds() {
   return [...snapshotCache.keys()];
 }
 
-export function flushSessionWrites() {
-  return sessionWriteQueue;
-}
-
 function enqueueSessionWrite(operation) {
   sessionWriteQueue = sessionWriteQueue.then(operation, operation).catch(() => {});
 }

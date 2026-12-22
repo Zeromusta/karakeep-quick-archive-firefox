@@ -9,6 +9,12 @@ import {
   TOOLTIP_DELAY_MS
 } from "../shared/constants.js";
 import { applyDocumentTheme } from "../shared/theme.js";
+import {
+  formatTimestamp,
+  getStatusLabel,
+  getExpiryTimestamp,
+  normalizeSettingsInput
+} from "../shared/utils.js";
 
 // Opening the action popup acknowledges the toolbar warning once.
 void browser.runtime.sendMessage({ type: MESSAGE_TYPES.popupOpened }).catch(() => {});
@@ -19,12 +25,6 @@ const STAR_SOLID_SVG = `<svg viewBox="0 0 576 512" xmlns="http://www.w3.org/2000
 const COG_SVG = `<svg viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false"><path fill="currentColor" d="M495.9 166.6c3.2 8.7 .5 18.4-6.4 24.6l-43.3 39.4c1.1 8.3 1.7 16.8 1.7 25.4s-.6 17.1-1.7 25.4l43.3 39.4c6.9 6.2 9.6 15.9 6.4 24.6c-4.4 11.9-9.7 23.3-15.8 34.3l-4.7 8.1c-6.6 11-14 21.4-22.1 31.2c-5.9 7.2-15.7 9.6-24.5 6.8l-55.7-17.7c-13.4 10.3-28.2 18.9-44 25.4l-12.5 57.1c-2 9.1-9 16.3-18.2 17.8c-13.8 2.3-28 3.5-42.5 3.5s-28.7-1.2-42.5-3.5c-9.2-1.5-16.2-8.7-18.2-17.8l-12.5-57.1c-15.8-6.5-30.6-15.1-44-25.4L83.1 425.9c-8.8 2.8-18.6 .3-24.5-6.8c-8.1-9.8-15.5-20.2-22.1-31.2l-4.7-8.1c-6.1-11-11.4-22.4-15.8-34.3c-3.2-8.7-.5-18.4 6.4-24.6l43.3-39.4C64.6 273.1 64 264.6 64 256s.6-17.1 1.7-25.4L22.4 191.2c-6.9-6.2-9.6-15.9-6.4-24.6c4.4-11.9 9.7-23.3 15.8-34.3l4.7-8.1c6.6-11 14-21.4 22.1-31.2c5.9-7.2 15.7-9.6 24.5-6.8l55.7 17.7c13.4-10.3 28.2-18.9 44-25.4l12.5-57.1c2-9.1 9-16.3 18.2-17.8C227.3 1.2 241.5 0 256 0s28.7 1.2 42.5 3.5c9.2 1.5 16.2 8.7 18.2 17.8l12.5 57.1c15.8 6.5 30.6 15.1 44 25.4l55.7-17.7c8.8-2.8 18.6-.3 24.5 6.8c8.1 9.8 15.5 20.2 22.1 31.2l4.7 8.1c6.1 11 11.4 22.4 15.8 34.3zM256 336a80 80 0 1 0 0-160 80 80 0 1 0 0 160z"/></svg>`;
 const LIST_SVG = `<svg viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false"><path fill="currentColor" d="M40 48C26.7 48 16 58.7 16 72l0 48c0 13.3 10.7 24 24 24l48 0c13.3 0 24-10.7 24-24l0-48c0-13.3-10.7-24-24-24L40 48zM192 64c-17.7 0-32 14.3-32 32s14.3 32 32 32l288 0c17.7 0 32-14.3 32-32s-14.3-32-32-32L192 64zm0 160c-17.7 0-32 14.3-32 32s14.3 32 32 32l288 0c17.7 0 32-14.3 32-32s-14.3-32-32-32l-288 0zm0 160c-17.7 0-32 14.3-32 32s14.3 32 32 32l288 0c17.7 0 32-14.3 32-32s-14.3-32-32-32l-288 0zM16 232l0 48c0 13.3 10.7 24 24 24l48 0c13.3 0 24-10.7 24-24l0-48c0-13.3-10.7-24-24-24l-48 0c-13.3 0-24 10.7-24 24zM40 368c-13.3 0-24 10.7-24 24l0 48c0 13.3 10.7 24 24 24l48 0c13.3 0 24-10.7 24-24l0-48c0-13.3-10.7-24-24-24l-48 0z"/></svg>`;
 const CHECK_SVG = `<svg viewBox="0 0 448 512" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false"><path fill="currentColor" d="M438.6 105.4c12.5 12.5 12.5 32.8 0 45.3l-256 256c-12.5 12.5-32.8 12.5-45.3 0l-128-128c-12.5-12.5-12.5-32.8 0-45.3s32.8-12.5 45.3 0L160 338.7 393.4 105.4c12.5-12.5 32.8-12.5 45.3 0z"/></svg>`;
-import {
-  formatTimestamp,
-  getStatusLabel,
-  getExpiryTimestamp,
-  normalizeSettingsInput
-} from "../shared/utils.js";
 
 const pendingArchivePrompts = new Set();
 let currentHistoryFilter = "all";
@@ -77,6 +77,21 @@ browser.storage.onChanged.addListener((_changes, areaName) => {
   }, POPUP_RENDER_DEBOUNCE_MS);
 });
 
+const clickActions = {
+  "retry": (element) => handleRetry(element.dataset.itemId),
+  "mark-closed": (element) => handleMarkClosed(element.dataset.itemId),
+  "dismiss-manual-review": (element) => handleDismissManualReview(element.dataset.itemId),
+  "open-url": (element) => openUrl(element.dataset.url),
+  "prompt-archive": (element) => {
+    pendingArchivePrompts.add(element.dataset.itemId);
+    return renderPopup();
+  },
+  "confirm-archive": (element) => handleConfirmArchive(element.dataset.itemId),
+  "open-in-karakeep": (element) => handleOpenInKarakeep(element.dataset.bookmarkId),
+  "toggle-list-panel": (element) => handleToggleListPanel(element),
+  "toggle-favourite": (element) => handleToggleFavourite(element)
+};
+
 document.addEventListener("click", (event) => {
   if (!(event.target instanceof Element)) {
     return;
@@ -96,67 +111,11 @@ document.addEventListener("click", (event) => {
     void renderPopup();
   }
 
-  const retryButton = event.target.closest("[data-action='retry']");
-  if (retryButton) {
+  const actionElement = event.target.closest("[data-action]");
+  const runAction = clickActions[actionElement?.dataset.action];
+  if (runAction) {
     event.preventDefault();
-    void handleRetry(retryButton.dataset.itemId);
-    return;
-  }
-
-  const closeButton = event.target.closest("[data-action='mark-closed']");
-  if (closeButton) {
-    event.preventDefault();
-    void handleMarkClosed(closeButton.dataset.itemId);
-    return;
-  }
-
-  const linkElement = event.target.closest("[data-action='open-url']");
-  if (linkElement) {
-    event.preventDefault();
-    void openUrl(linkElement.dataset.url);
-    return;
-  }
-
-  const promptArchiveBadge = event.target.closest("[data-action='prompt-archive']");
-  if (promptArchiveBadge) {
-    event.preventDefault();
-    pendingArchivePrompts.add(promptArchiveBadge.dataset.itemId);
-    void renderPopup();
-    return;
-  }
-
-  const confirmArchiveBadge = event.target.closest("[data-action='confirm-archive']");
-  if (confirmArchiveBadge) {
-    event.preventDefault();
-    void handleConfirmArchive(confirmArchiveBadge.dataset.itemId);
-    return;
-  }
-
-  const openInKarakeepBadge = event.target.closest("[data-action='open-in-karakeep']");
-  if (openInKarakeepBadge) {
-    event.preventDefault();
-    void handleOpenInKarakeep(openInKarakeepBadge.dataset.bookmarkId);
-    return;
-  }
-
-  const listButton = event.target.closest("[data-action='toggle-list-panel']");
-  if (listButton) {
-    event.preventDefault();
-    void handleToggleListPanel(listButton);
-    return;
-  }
-
-  const favouriteButton = event.target.closest("[data-action='toggle-favourite']");
-  if (favouriteButton) {
-    event.preventDefault();
-    void handleToggleFavourite(favouriteButton);
-    return;
-  }
-
-  const dismissButton = event.target.closest("[data-action='dismiss-manual-review']");
-  if (dismissButton) {
-    event.preventDefault();
-    void handleDismissManualReview(dismissButton.dataset.itemId);
+    void runAction(actionElement);
     return;
   }
 
@@ -372,7 +331,7 @@ function renderProcessing(items, showFavicons) {
       (item) => `
         <article class="item-row">
           <div class="row-main">
-            ${renderFavicon(item.favIconUrl, item.title, showFavicons)}
+            ${renderFavicon(item.favIconUrl, showFavicons)}
             <div class="row-body">
               <div class="title" data-tooltip="${escapeAttribute(item.title)}">${escapeHtml(item.title)}</div>
               ${renderUrlLink(item.url)}
@@ -404,7 +363,7 @@ function renderManualReview(items, showFavicons) {
       (item) => `
         <article class="item-row">
           <div class="row-main">
-            ${renderFavicon(item.favIconUrl, item.title, showFavicons)}
+            ${renderFavicon(item.favIconUrl, showFavicons)}
             <div class="row-body">
               <div class="title" data-tooltip="${escapeAttribute(item.title)}">${escapeHtml(item.title)}</div>
               ${renderUrlLink(item.url)}
@@ -422,26 +381,20 @@ function renderManualReview(items, showFavicons) {
   setHtml(manualReviewListElement, html);
 }
 
+// The page itself is already archived when only the favourite or list step
+// failed, so those entries are dismissed rather than marked as closed tabs.
 function renderManualReviewActions(item) {
-  if (item.failedAction === MANUAL_REVIEW_ACTIONS.favouriteToggle) {
-    return `
-      <div class="row-actions">
-        <button type="button" data-action="retry" data-item-id="${item.id}">
-          Retry favourite
-        </button>
-        <button type="button" data-action="dismiss-manual-review" data-item-id="${item.id}">
-          Dismiss
-        </button>
-      </div>
-    `;
-  }
+  const [retryLabel, secondaryAction, secondaryLabel] = {
+    [MANUAL_REVIEW_ACTIONS.favouriteToggle]: ["Retry favourite", "dismiss-manual-review", "Dismiss"],
+    [MANUAL_REVIEW_ACTIONS.listAdd]: ["Retry list", "dismiss-manual-review", "Dismiss"]
+  }[item.failedAction] ?? ["Retry archive", "mark-closed", "Mark closed"];
   return `
     <div class="row-actions">
       <button type="button" data-action="retry" data-item-id="${item.id}">
-        Retry archive
+        ${retryLabel}
       </button>
-      <button type="button" data-action="mark-closed" data-item-id="${item.id}">
-        Mark closed
+      <button type="button" data-action="${secondaryAction}" data-item-id="${item.id}">
+        ${secondaryLabel}
       </button>
     </div>
   `;
@@ -462,7 +415,7 @@ function renderHistory(items, showFavicons) {
       (item) => `
         <article class="item-row">
           <div class="row-main">
-            ${renderFavicon(item.favIconUrl, item.title, showFavicons)}
+            ${renderFavicon(item.favIconUrl, showFavicons)}
             <div class="row-body">
               <div class="title" data-tooltip="${escapeAttribute(item.title)}">${escapeHtml(item.title)}</div>
               ${renderUrlLink(item.url)}
@@ -484,13 +437,7 @@ function renderHistory(items, showFavicons) {
 }
 
 function renderFavouriteButton(item) {
-  if (
-    !(
-      item.status === HISTORY_STATUS.archived ||
-      item.status === HISTORY_STATUS.skipped
-    ) ||
-    !item.bookmarkId
-  ) {
+  if (!hasBookmark(item)) {
     return "";
   }
   const isFavourited = Boolean(item.favourited);
@@ -551,11 +498,7 @@ function renderListPanelContainer(item) {
 }
 
 function renderHistoryBadge(item) {
-  if (
-    (item.status === HISTORY_STATUS.archived ||
-      item.status === HISTORY_STATUS.skipped) &&
-    item.bookmarkId
-  ) {
+  if (hasBookmark(item)) {
     return `<span class="status-badge ${item.status}" data-action="open-in-karakeep" data-bookmark-id="${escapeAttribute(item.bookmarkId)}" data-tooltip="Open in Karakeep">${getStatusLabel(item.status)}</span>`;
   }
   if (item.status === HISTORY_STATUS.closed && pendingArchivePrompts.has(item.id)) {
@@ -567,64 +510,53 @@ function renderHistoryBadge(item) {
   return `<span class="status-badge ${item.status}">${getStatusLabel(item.status)}</span>`;
 }
 
-async function handleRetry(itemId) {
+// Sends a message to the background page and shows any failure in the status
+// line. Resolves to the reply, or null if the message itself failed.
+async function sendAction(message, { reportFailure = true } = {}) {
   try {
-    await browser.runtime.sendMessage({
-      type: MESSAGE_TYPES.retryManualReview,
-      itemId
-    });
+    const result = await browser.runtime.sendMessage(message);
+    if (reportFailure && result?.ok === false && result.message) {
+      showStatus(result.message, true);
+    }
+    return result ?? null;
   } catch (error) {
     showStatus(error.message, true);
+    return null;
   }
 }
 
+async function handleRetry(itemId) {
+  // A failed retry already shows its reason on the item itself.
+  await sendAction(
+    { type: MESSAGE_TYPES.retryManualReview, itemId },
+    { reportFailure: false }
+  );
+}
+
 async function handleMarkClosed(itemId) {
-  try {
-    await browser.runtime.sendMessage({
-      type: MESSAGE_TYPES.markManualReviewClosed,
-      itemId
-    });
+  const result = await sendAction({
+    type: MESSAGE_TYPES.markManualReviewClosed,
+    itemId
+  });
+  if (result?.ok) {
     showStatus("Item marked as closed.");
-  } catch (error) {
-    showStatus(error.message, true);
   }
 }
 
 async function handleConfirmArchive(itemId) {
   pendingArchivePrompts.delete(itemId);
-  try {
-    const result = await browser.runtime.sendMessage({
-      type: MESSAGE_TYPES.archiveClosedHistoryItem,
-      itemId
-    });
-    if (result && result.ok === false && result.message) {
-      showStatus(result.message, true);
-    }
-  } catch (error) {
-    showStatus(error.message, true);
-  }
+  await sendAction({ type: MESSAGE_TYPES.archiveClosedHistoryItem, itemId });
 }
 
 async function handleToggleFavourite(button) {
-  const itemId = button.dataset.itemId;
-  const bookmarkId = button.dataset.bookmarkId;
-  const desiredFavouritedState = button.dataset.desiredState === "true";
   button.disabled = true;
-  try {
-    const result = await browser.runtime.sendMessage({
-      type: MESSAGE_TYPES.toggleBookmarkFavourite,
-      itemId,
-      bookmarkId,
-      desiredFavouritedState
-    });
-    if (result && result.ok === false && result.message) {
-      showStatus(result.message, true);
-    }
-  } catch (error) {
-    showStatus(error.message, true);
-  } finally {
-    button.disabled = false;
-  }
+  await sendAction({
+    type: MESSAGE_TYPES.toggleBookmarkFavourite,
+    itemId: button.dataset.itemId,
+    bookmarkId: button.dataset.bookmarkId,
+    desiredFavouritedState: button.dataset.desiredState === "true"
+  });
+  button.disabled = false;
 }
 
 async function handleToggleListPanel(button) {
@@ -772,24 +704,17 @@ async function handleSetListMembership(row, list, bookmarkId, check) {
   }
   const wantMember = !row.classList.contains("is-member");
   row.dataset.busy = "true";
-  try {
-    const result = await browser.runtime.sendMessage({
-      type: MESSAGE_TYPES.setListMembership,
-      bookmarkId,
-      listId: list.id,
-      member: wantMember
-    });
-    if (result && result.ok) {
-      row.classList.toggle("is-member", wantMember);
-      setHtml(check, wantMember ? CHECK_SVG : "");
-    } else if (result && result.message) {
-      showStatus(result.message, true);
-    }
-  } catch (error) {
-    showStatus(error.message, true);
-  } finally {
-    row.dataset.busy = "false";
+  const result = await sendAction({
+    type: MESSAGE_TYPES.setListMembership,
+    bookmarkId,
+    listId: list.id,
+    member: wantMember
+  });
+  if (result?.ok) {
+    row.classList.toggle("is-member", wantMember);
+    setHtml(check, wantMember ? CHECK_SVG : "");
   }
+  row.dataset.busy = "false";
 }
 
 function panelNote(text) {
@@ -830,25 +755,11 @@ function restoreOpenListPanel() {
 }
 
 async function handleDismissManualReview(itemId) {
-  try {
-    await browser.runtime.sendMessage({
-      type: MESSAGE_TYPES.dismissManualReview,
-      itemId
-    });
-  } catch (error) {
-    showStatus(error.message, true);
-  }
+  await sendAction({ type: MESSAGE_TYPES.dismissManualReview, itemId });
 }
 
 async function handleClearHistory(statusFilter) {
-  try {
-    await browser.runtime.sendMessage({
-      type: MESSAGE_TYPES.clearHistory,
-      statusFilter
-    });
-  } catch (error) {
-    showStatus(error.message, true);
-  }
+  await sendAction({ type: MESSAGE_TYPES.clearHistory, statusFilter });
 }
 
 async function handleOpenInKarakeep(bookmarkId) {
@@ -881,7 +792,7 @@ async function openUrl(url) {
   });
 }
 
-function renderFavicon(favIconUrl, _title, showFavicons) {
+function renderFavicon(favIconUrl, showFavicons) {
   if (!showFavicons || !isSafeFaviconUrl(favIconUrl)) {
     return '<div class="favicon hidden" aria-hidden="true"></div>';
   }

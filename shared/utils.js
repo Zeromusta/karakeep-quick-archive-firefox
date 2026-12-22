@@ -59,20 +59,6 @@ export function normalizeSettingsInput(rawSettings = {}, options = {}) {
   const normalizedBaseUrl = String(mergedSettings.karakeepBaseUrl ?? "").trim();
   const normalizedApiKey = String(mergedSettings.karakeepApiKey ?? "").trim();
 
-  // Backward compat: prior versions stored historyRetentionDays.
-  // Honor it as a one-time migration source if the new field isn't set.
-  let retentionHoursInput = mergedSettings.historyRetentionHours;
-  if (
-    (retentionHoursInput === undefined || retentionHoursInput === null) &&
-    mergedSettings.historyRetentionDays !== undefined &&
-    mergedSettings.historyRetentionDays !== null
-  ) {
-    const days = Number(mergedSettings.historyRetentionDays);
-    if (Number.isFinite(days) && days > 0) {
-      retentionHoursInput = days * 24;
-    }
-  }
-
   return {
     karakeepBaseUrl: normalizedBaseUrl
       ? normalizeBaseUrl(normalizedBaseUrl)
@@ -89,7 +75,7 @@ export function normalizeSettingsInput(rawSettings = {}, options = {}) {
       { strict: strictNumbers, min: 1, max: 120 }
     ),
     historyRetentionHours: parsePositiveInteger(
-      retentionHoursInput,
+      mergedSettings.historyRetentionHours,
       "History retention",
       DEFAULT_SETTINGS.historyRetentionHours,
       { strict: strictNumbers, min: 1, max: 8760 }
@@ -150,6 +136,12 @@ export function getStatusLabel(status) {
     default:
       return "Closed";
   }
+}
+
+export function toErrorMessage(error) {
+  return error instanceof Error && error.message
+    ? error.message
+    : "Karakeep returned an error";
 }
 
 export function logDebug(enabled, ...args) {

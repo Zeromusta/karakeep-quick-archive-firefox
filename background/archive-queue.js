@@ -1,5 +1,5 @@
 import { beginArchiveProcessing, showArchiveWarning } from "../shared/icon-theme.js";
-import { logDebug } from "../shared/utils.js";
+import { logDebug, toErrorMessage } from "../shared/utils.js";
 import { putCapture, deleteCapture } from "./capture-store.js";
 import { archiveWithCapture } from "./capture-upload.js";
 import {
@@ -142,10 +142,4 @@ async function applyPostArchiveAction(item, bookmarkId) {
       });
     }
   }
-}
-
-function toErrorMessage(error) {
-  return error instanceof Error && error.message
-    ? error.message
-    : "Karakeep returned an error";
 }

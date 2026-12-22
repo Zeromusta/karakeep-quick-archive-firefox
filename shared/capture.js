@@ -1,6 +1,5 @@
 export const CAPTURE_TAG = "capture-incomplete";
 export const URL_ONLY_TAG = "only-url";
-export const CAPTURE_TIMEOUT_MS = 30_000;
 export const RESOURCE_TIMEOUT_MS = 15_000;
 export const ASSEMBLY_TIMEOUT_MS = 90_000;
 export const CAPTURE_ORIGINS = ["http://*/*", "https://*/*"];

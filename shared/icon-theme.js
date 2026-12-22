@@ -15,6 +15,8 @@ let flashTimer = null;
 let animationTimer = null;
 let frame = 0;
 let paintVersion = 0;
+let currentPathMap = null;
+let labelledState = null;
 const imageCache = new Map();
 
 export async function applyIconTheme(iconTheme, monitoringPaused = false, archiveFeedbackIcon = feedbackEnabled) {
@@ -71,7 +73,9 @@ export async function clearArchiveWarning() {
   await browser.storage.local.remove(STORAGE_KEYS.archiveWarning);
 }
 
-export async function refreshIcon() {
+// Animation frames only redraw: the icon set and the title can't have changed
+// since the refresh that started them, so skip looking those up ten times a second.
+export async function refreshIcon({ isAnimationFrame = false } = {}) {
   const version = ++paintVersion;
   if (typeof browser === "undefined" || !browser.action?.setIcon) return;
   const state = warningActive ? "warning"
@@ -82,13 +86,18 @@ export async function refreshIcon() {
   if (animated && animationTimer === null) {
     animationTimer = setInterval(() => {
       frame = (frame + 1) % 12;
-      void refreshIcon();
+      void refreshIcon({ isAnimationFrame: true });
     }, 100);
   } else if (!animated && animationTimer !== null) {
     clearInterval(animationTimer);
     animationTimer = null;
   }
-  const pathMap = await resolvePathMap(currentMode);
+  if (!isAnimationFrame || !currentPathMap) {
+    // Keep the result even if a newer frame overtook this refresh; the next one uses it.
+    currentPathMap = await resolvePathMap(currentMode);
+    if (version !== paintVersion) return;
+  }
+  const pathMap = currentPathMap;
   const currentFrame = frame;
   const drawBadge = {
     warning: drawWarningBadge,
@@ -108,6 +117,9 @@ export async function refreshIcon() {
   if (imageData) await setActionImageData(imageData);
   else await setActionIcon(pathMap);
   if (version !== paintVersion) return;
+  const label = `${state}:${Boolean(imageData)}`;
+  if (label === labelledState) return;
+  labelledState = label;
   try {
     // Native text is a fallback when canvas compositing is unavailable.
     if (browser.action.setBadgeText) {
@@ -117,7 +129,10 @@ export async function refreshIcon() {
       await browser.action.setBadgeText({ text: !imageData && state === "warning" ? "!" : "" });
     }
   } catch { /* Cosmetic. */ }
-  if (version !== paintVersion) return;
+  if (version !== paintVersion) {
+    labelledState = null; // Superseded half-way: let the next refresh set both.
+    return;
+  }
   const suffix = {
     warning: " — Page archive fell back; click to review",
     archived: " — Archived",
@@ -230,97 +245,65 @@ async function composeBadgedImageData(iconPath, size, drawBadge) {
   }
 }
 
+// Bottom-right disc with a thin white ring for legibility on any background.
+// The centre sits closer to the corner than the radius would suggest — letting
+// ~30% of the badge bleed off the right/bottom edges anchors it to the corner.
+function drawBadgeDisc(ctx, size, color) {
+  const outerRadius = size * 0.42;
+  const radius = outerRadius - Math.max(1, size * 0.08);
+  const centre = size - outerRadius * 0.7;
+  fillCircle(ctx, centre, outerRadius, "#ffffff");
+  if (color) fillCircle(ctx, centre, radius, color);
+  return { centre, radius };
+}
+
+function fillCircle(ctx, centre, radius, color) {
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.arc(centre, centre, radius, 0, Math.PI * 2);
+  ctx.fill();
+}
+
 function drawPauseBadge(ctx, size) {
-  // Bottom-right red circle with a thin white ring for legibility on any
-  // background, plus two white pause bars. The centre sits closer to the
-  // corner than the radius would suggest — letting ~30% of the badge bleed
-  // off the right/bottom edges anchors it visually to the corner.
-  const badgeRadius = size * 0.42;
-  const ringWidth = Math.max(1, size * 0.08);
-  const cornerInset = badgeRadius * 0.7;
-  const cx = size - cornerInset;
-  const cy = size - cornerInset;
-
+  const { centre, radius } = drawBadgeDisc(ctx, size, "#dc2626");
+  const barHeight = radius * 1.05;
+  const barWidth = Math.max(1, radius * 0.28);
+  const barGap = Math.max(1, radius * 0.18);
+  const barsTop = centre - barHeight / 2;
   ctx.fillStyle = "#ffffff";
-  ctx.beginPath();
-  ctx.arc(cx, cy, badgeRadius, 0, Math.PI * 2);
-  ctx.fill();
-
-  ctx.fillStyle = "#dc2626";
-  ctx.beginPath();
-  ctx.arc(cx, cy, badgeRadius - ringWidth, 0, Math.PI * 2);
-  ctx.fill();
-
-  const innerRadius = badgeRadius - ringWidth;
-  const barHeight = innerRadius * 1.05;
-  const barWidth = Math.max(1, innerRadius * 0.28);
-  const barGap = Math.max(1, innerRadius * 0.18);
-  const barsTop = cy - barHeight / 2;
-  ctx.fillStyle = "#ffffff";
-  ctx.fillRect(cx - barGap - barWidth, barsTop, barWidth, barHeight);
-  ctx.fillRect(cx + barGap, barsTop, barWidth, barHeight);
+  ctx.fillRect(centre - barGap - barWidth, barsTop, barWidth, barHeight);
+  ctx.fillRect(centre + barGap, barsTop, barWidth, barHeight);
 }
 
 function drawSpinnerBadge(ctx, size, frame) {
-  const cx = size * 0.706;
-  const cy = cx;
-  ctx.fillStyle = "#ffffff";
-  ctx.beginPath();
-  ctx.arc(cx, cy, size * 0.42, 0, Math.PI * 2);
-  ctx.fill();
+  const { centre } = drawBadgeDisc(ctx, size, null);
   ctx.strokeStyle = "#2563eb";
   ctx.lineWidth = Math.max(1.5, size * 0.12);
   ctx.lineCap = "round";
   const angle = frame * Math.PI / 6;
   ctx.beginPath();
-  ctx.arc(cx, cy, size * 0.26, angle, angle + Math.PI * 1.4);
+  ctx.arc(centre, centre, size * 0.26, angle, angle + Math.PI * 1.4);
   ctx.stroke();
 }
 
 function drawWarningBadge(ctx, size) {
-  const cx = size * 0.706;
-  const cy = cx;
-  ctx.fillStyle = "#ffffff";
-  ctx.beginPath();
-  ctx.arc(cx, cy, size * 0.42, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = "#f59e0b";
-  ctx.beginPath();
-  ctx.arc(cx, cy, size * 0.34, 0, Math.PI * 2);
-  ctx.fill();
+  const { centre } = drawBadgeDisc(ctx, size, "#f59e0b");
   ctx.fillStyle = "#111827";
-  ctx.fillRect(cx - size * 0.055, cy - size * 0.23, size * 0.11, size * 0.28);
-  ctx.fillRect(cx - size * 0.055, cy + size * 0.13, size * 0.11, size * 0.11);
+  ctx.fillRect(centre - size * 0.055, centre - size * 0.23, size * 0.11, size * 0.28);
+  ctx.fillRect(centre - size * 0.055, centre + size * 0.13, size * 0.11, size * 0.11);
 }
 
+// The "archive captured" confirmation: a white check mark on green.
 function drawCheckBadge(ctx, size) {
-  // Same bottom-right placement and ring treatment as drawPauseBadge, but a
-  // green disc with a white check mark — the "archive captured" confirmation.
-  const badgeRadius = size * 0.42;
-  const ringWidth = Math.max(1, size * 0.08);
-  const cornerInset = badgeRadius * 0.7;
-  const cx = size - cornerInset;
-  const cy = size - cornerInset;
-
-  ctx.fillStyle = "#ffffff";
-  ctx.beginPath();
-  ctx.arc(cx, cy, badgeRadius, 0, Math.PI * 2);
-  ctx.fill();
-
-  ctx.fillStyle = "#16a34a";
-  ctx.beginPath();
-  ctx.arc(cx, cy, badgeRadius - ringWidth, 0, Math.PI * 2);
-  ctx.fill();
-
-  const innerRadius = badgeRadius - ringWidth;
+  const { centre, radius } = drawBadgeDisc(ctx, size, "#16a34a");
   ctx.strokeStyle = "#ffffff";
-  ctx.lineWidth = Math.max(1, innerRadius * 0.3);
+  ctx.lineWidth = Math.max(1, radius * 0.3);
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
   ctx.beginPath();
-  ctx.moveTo(cx - innerRadius * 0.5, cy + innerRadius * 0.02);
-  ctx.lineTo(cx - innerRadius * 0.12, cy + innerRadius * 0.42);
-  ctx.lineTo(cx + innerRadius * 0.55, cy - innerRadius * 0.4);
+  ctx.moveTo(centre - radius * 0.5, centre + radius * 0.02);
+  ctx.lineTo(centre - radius * 0.12, centre + radius * 0.42);
+  ctx.lineTo(centre + radius * 0.55, centre - radius * 0.4);
   ctx.stroke();
 }
 

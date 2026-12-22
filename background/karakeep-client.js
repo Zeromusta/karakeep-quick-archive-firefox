@@ -5,32 +5,24 @@ import {
   toOriginPattern
 } from "../shared/utils.js";
 
+// Uploads can be large, so they get at least this long whatever the setting says.
+const CAPTURE_TIMEOUT_SECONDS = 90;
+
 export async function archiveBookmark(item) {
-  const settings = await getSettings();
-  validateReadySettings(settings);
-  await assertHostPermission(settings.karakeepBaseUrl);
-
-  logDebug(settings.debugLogging, "Archiving bookmark", item.url);
-
-  const response = await fetchWithTimeout(
-    `${settings.karakeepBaseUrl}/api/v1/bookmarks`,
-    {
-      method: "POST",
-      headers: buildHeaders(settings.karakeepApiKey),
-      body: JSON.stringify({
-        type: "link",
-        url: item.url,
-        ...(item.title ? { title: item.title } : {})
-      })
-    },
-    settings.requestTimeoutSeconds
-  );
+  const response = await callKarakeep("/api/v1/bookmarks", {
+    method: "POST",
+    body: {
+      type: "link",
+      url: item.url,
+      ...(item.title ? { title: item.title } : {})
+    }
+  });
 
   if (response.status === 200 || response.status === 201) {
     const payload = await ensureJsonObject(response);
     return {
       status: response.status === 201 ? "archived" : "skipped",
-      bookmarkId: typeof payload?.id === "string" ? payload.id : null
+      bookmarkId: typeof payload.id === "string" ? payload.id : null
     };
   }
 
@@ -57,7 +49,7 @@ export async function uploadCaptureImage(blob, name) {
 }
 
 export async function attachCaptureImage(bookmarkId, assetId, assetType) {
-  const path = `/api/v1/bookmarks/${encodeURIComponent(bookmarkId)}`;
+  const path = bookmarkPath(bookmarkId);
   const { payload } = await captureRequest(path, "GET");
   const matching = (payload.assets || []).filter((asset) => asset.assetType === assetType);
   if (matching.some((asset) => asset.id === assetId)) return; // Retried after an uncertain response.
@@ -72,7 +64,7 @@ export async function attachCaptureImage(bookmarkId, assetId, assetType) {
 export async function waitForImageProcessing(bookmarkId, { timeoutMs = 60_000, pollMs = 2000 } = {}) {
   const deadline = Date.now() + timeoutMs;
   while (true) {
-    const { payload } = await captureRequest(`/api/v1/bookmarks/${encodeURIComponent(bookmarkId)}`, "GET");
+    const { payload } = await captureRequest(bookmarkPath(bookmarkId), "GET");
     if (payload.content?.crawlStatus !== "pending") return payload.content?.crawlStatus;
     // The crawler writes its own image assets. Finish ours after that write so
     // an error-page image cannot replace the browser capture. Retain the local
@@ -83,23 +75,19 @@ export async function waitForImageProcessing(bookmarkId, { timeoutMs = 60_000, p
 }
 
 export async function addCaptureReviewTag(bookmarkId, tag) {
-  await captureRequest(`/api/v1/bookmarks/${encodeURIComponent(bookmarkId)}/tags`, "POST", { tags: [{ tagName: tag }] });
+  await captureRequest(`${bookmarkPath(bookmarkId)}/tags`, "POST", { tags: [{ tagName: tag }] });
 }
 
 export async function removeBookmarkTags(bookmarkId, tags) {
-  await captureRequest(`/api/v1/bookmarks/${encodeURIComponent(bookmarkId)}/tags`, "DELETE", { tags: tags.map((tagName) => ({ tagName })) });
+  await captureRequest(`${bookmarkPath(bookmarkId)}/tags`, "DELETE", { tags: tags.map((tagName) => ({ tagName })) });
 }
 
 async function captureRequest(path, method, body) {
-  const settings = await getSettings();
-  validateReadySettings(settings);
-  await assertHostPermission(settings.karakeepBaseUrl);
-  const multipart = body instanceof FormData;
-  const headers = buildHeaders(settings.karakeepApiKey);
-  if (multipart) delete headers["Content-Type"];
-  const response = await fetchWithTimeout(`${settings.karakeepBaseUrl}${path}`, {
-    method, headers, body: multipart ? body : JSON.stringify(body)
-  }, Math.max(settings.requestTimeoutSeconds, 90));
+  const response = await callKarakeep(path, {
+    method,
+    body,
+    minTimeoutSeconds: CAPTURE_TIMEOUT_SECONDS
+  });
   if (![200, 201, 204].includes(response.status)) {
     throw new Error(`Capture request failed (HTTP ${response.status})`);
   }
@@ -108,26 +96,10 @@ async function captureRequest(path, method, body) {
 }
 
 export async function setBookmarkFavourite(bookmarkId, favourited) {
-  const settings = await getSettings();
-  validateReadySettings(settings);
-  await assertHostPermission(settings.karakeepBaseUrl);
-
-  logDebug(
-    settings.debugLogging,
-    "Setting bookmark favourite",
-    bookmarkId,
-    favourited
-  );
-
-  const response = await fetchWithTimeout(
-    `${settings.karakeepBaseUrl}/api/v1/bookmarks/${encodeURIComponent(bookmarkId)}`,
-    {
-      method: "PATCH",
-      headers: buildHeaders(settings.karakeepApiKey),
-      body: JSON.stringify({ favourited: Boolean(favourited) })
-    },
-    settings.requestTimeoutSeconds
-  );
+  const response = await callKarakeep(bookmarkPath(bookmarkId), {
+    method: "PATCH",
+    body: { favourited: Boolean(favourited) }
+  });
 
   if (response.status === 200) {
     await ensureJsonObject(response);
@@ -138,21 +110,12 @@ export async function setBookmarkFavourite(bookmarkId, favourited) {
 }
 
 export async function testConnection(rawSettings) {
-  const settings = normalizeSettingsInput(rawSettings, {
-    requireCredentials: true,
-    strictNumbers: true
+  const response = await callKarakeep("/api/v1/bookmarks?limit=1", {
+    settings: normalizeSettingsInput(rawSettings, {
+      requireCredentials: true,
+      strictNumbers: true
+    })
   });
-
-  await assertHostPermission(settings.karakeepBaseUrl);
-
-  const response = await fetchWithTimeout(
-    `${settings.karakeepBaseUrl}/api/v1/bookmarks?limit=1`,
-    {
-      method: "GET",
-      headers: buildHeaders(settings.karakeepApiKey)
-    },
-    settings.requestTimeoutSeconds
-  );
 
   if (response.status === 200) {
     await ensureJsonPayload(response);
@@ -168,50 +131,20 @@ export async function testConnection(rawSettings) {
 // All lists for the authenticated user (manual + smart). Not paginated.
 // Callers filter to type === "manual"; smart lists can't accept manual adds.
 export async function getLists() {
-  const settings = await getSettings();
-  validateReadySettings(settings);
-  await assertHostPermission(settings.karakeepBaseUrl);
-
-  logDebug(settings.debugLogging, "Fetching lists");
-
-  const response = await fetchWithTimeout(
-    `${settings.karakeepBaseUrl}/api/v1/lists`,
-    {
-      method: "GET",
-      headers: buildHeaders(settings.karakeepApiKey)
-    },
-    settings.requestTimeoutSeconds
-  );
-
-  if (response.status === 200) {
-    return await ensureJsonList(response);
-  }
-
-  throw mapKarakeepError(response.status);
+  return fetchLists("/api/v1/lists");
 }
 
 // The lists a given bookmark already belongs to — drives the membership
 // pre-check in the popup list picker.
 export async function getBookmarkLists(bookmarkId) {
-  const settings = await getSettings();
-  validateReadySettings(settings);
-  await assertHostPermission(settings.karakeepBaseUrl);
+  return fetchLists(`${bookmarkPath(bookmarkId)}/lists`);
+}
 
-  logDebug(settings.debugLogging, "Fetching bookmark lists", bookmarkId);
-
-  const response = await fetchWithTimeout(
-    `${settings.karakeepBaseUrl}/api/v1/bookmarks/${encodeURIComponent(bookmarkId)}/lists`,
-    {
-      method: "GET",
-      headers: buildHeaders(settings.karakeepApiKey)
-    },
-    settings.requestTimeoutSeconds
-  );
-
+async function fetchLists(path) {
+  const response = await callKarakeep(path);
   if (response.status === 200) {
     return await ensureJsonList(response);
   }
-
   throw mapKarakeepError(response.status);
 }
 
@@ -224,37 +157,42 @@ export async function removeBookmarkFromList(bookmarkId, listId) {
 }
 
 async function mutateListMembership(bookmarkId, listId, method) {
-  const settings = await getSettings();
-  validateReadySettings(settings);
-  await assertHostPermission(settings.karakeepBaseUrl);
-
-  logDebug(
-    settings.debugLogging,
-    "Mutating list membership",
-    method,
-    listId,
-    bookmarkId
-  );
-
-  const response = await fetchWithTimeout(
-    `${settings.karakeepBaseUrl}/api/v1/lists/${encodeURIComponent(listId)}/bookmarks/${encodeURIComponent(bookmarkId)}`,
-    {
-      method,
-      headers: buildHeaders(settings.karakeepApiKey)
-    },
-    settings.requestTimeoutSeconds
+  const response = await callKarakeep(
+    `/api/v1/lists/${encodeURIComponent(listId)}/bookmarks/${encodeURIComponent(bookmarkId)}`,
+    { method }
   );
 
   // Karakeep replies 204 No Content; accept 200/201 defensively.
-  if (
-    response.status === 200 ||
-    response.status === 201 ||
-    response.status === 204
-  ) {
+  if ([200, 201, 204].includes(response.status)) {
     return { ok: true };
   }
 
   throw mapKarakeepError(response.status);
+}
+
+function bookmarkPath(bookmarkId) {
+  return `/api/v1/bookmarks/${encodeURIComponent(bookmarkId)}`;
+}
+
+// Every Karakeep call goes through here: check the settings and host permission,
+// attach the API key, and send. FormData bodies set their own content type.
+async function callKarakeep(path, { method = "GET", body, settings, minTimeoutSeconds = 0 } = {}) {
+  settings ??= await getSettings();
+  validateReadySettings(settings);
+  await assertHostPermission(settings.karakeepBaseUrl);
+
+  logDebug(settings.debugLogging, "Karakeep request", method, path);
+
+  const isForm = body instanceof FormData;
+  return fetchWithTimeout(
+    `${settings.karakeepBaseUrl}${path}`,
+    {
+      method,
+      headers: buildHeaders(settings.karakeepApiKey, { json: !isForm }),
+      body: body === undefined || isForm ? body : JSON.stringify(body)
+    },
+    Math.max(settings.requestTimeoutSeconds, minTimeoutSeconds)
+  );
 }
 
 function validateReadySettings(settings) {
@@ -277,10 +215,10 @@ async function assertHostPermission(baseUrl) {
   throw new Error("Permission to access the Karakeep host was not granted");
 }
 
-function buildHeaders(apiKey) {
+function buildHeaders(apiKey, { json }) {
   return {
     Authorization: `Bearer ${apiKey}`,
-    "Content-Type": "application/json",
+    ...(json ? { "Content-Type": "application/json" } : {}),
     Accept: "application/json"
   };
 }
@@ -299,15 +237,6 @@ async function fetchWithTimeout(url, options, timeoutSeconds) {
   } catch (error) {
     if (error instanceof DOMException && error.name === "AbortError") {
       throw new Error("Timed out contacting Karakeep");
-    }
-
-    if (error instanceof Error && error.message) {
-      if (
-        error.message === "Permission to access the Karakeep host was not granted" ||
-        error.message.startsWith("Karakeep ")
-      ) {
-        throw error;
-      }
     }
 
     throw new Error("Could not reach Karakeep");

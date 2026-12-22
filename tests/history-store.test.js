@@ -211,3 +211,50 @@ test("recordManualReviewRetryFailure bumps the attempt count and last error", as
   assert.equal(items[0].attemptCount, 2);
   assert.equal(items[0].lastError, "second");
 });
+
+test("history writes never undo a settings change made while they were running", async () => {
+  const browser = (globalThis.browser = createBrowserMock({
+    initialStorage: {
+      [STORAGE_KEYS.settings]: DEFAULT_SETTINGS
+    }
+  }));
+  const historyStore = await importFresh(historyStoreModuleUrl);
+
+  // The options page and popup save settings directly, so make one land between
+  // the store's read and its write.
+  const get = browser.storage.local.get;
+  browser.storage.local.get = async (...args) => {
+    const state = structuredClone(await get.apply(browser.storage.local, args));
+    browser.storage.local.get = get;
+    await browser.storage.local.set({
+      [STORAGE_KEYS.settings]: { ...DEFAULT_SETTINGS, monitoringPaused: true }
+    });
+    return state;
+  };
+  await historyStore.recordClosedHistory({
+    url: "https://example.com/",
+    title: "Example",
+    windowId: 1
+  });
+
+  assert.equal((await historyStore.getSettings()).monitoringPaused, true);
+  const stored = await browser.storage.local.get(STORAGE_KEYS.historyItems);
+  assert.equal(stored.historyItems.length, 1);
+});
+
+test("a retried item drops its old failure details but keeps its capture", async () => {
+  globalThis.browser = createBrowserMock();
+  const historyStore = await importFresh(historyStoreModuleUrl);
+  const item = await historyStore.createProcessingItem(
+    { url: "https://example.com/", title: "Example", windowId: 1 },
+    { captureId: "capture-1", listId: "list-1" }
+  );
+  await historyStore.failProcessingItem(item.id, "Could not reach Karakeep");
+
+  const retried = await historyStore.retryManualReviewItem(item.id);
+  assert.equal(retried.captureId, "capture-1");
+  assert.equal(retried.listId, "list-1");
+  assert.equal(retried.attemptCount, 2);
+  assert.ok(!("lastError" in retried));
+  assert.ok(!("failedAt" in retried));
+});

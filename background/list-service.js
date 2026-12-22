@@ -4,6 +4,7 @@ import {
   getLists,
   removeBookmarkFromList
 } from "./karakeep-client.js";
+import { toErrorMessage } from "../shared/utils.js";
 
 // List-membership operations against Karakeep, shared by the popup picker and
 // the keyboard-shortcut overlay. Mirrors Shared/Services/ListService.swift from
@@ -13,12 +14,6 @@ import {
 function isManualList(list) {
   // Only manual lists accept manual bookmark adds — smart lists are query-driven.
   return Boolean(list) && list.type === "manual";
-}
-
-function errorMessage(error) {
-  return error instanceof Error && error.message
-    ? error.message
-    : "Karakeep returned an error";
 }
 
 // Fetches the manual lists and, when bookmarkId is given, which of them already
@@ -41,7 +36,7 @@ export async function fetchListsWithMembership(bookmarkId) {
       ok: false,
       lists: [],
       memberListIds: [],
-      message: errorMessage(error)
+      message: toErrorMessage(error)
     };
   }
 }
@@ -56,6 +51,6 @@ export async function setMembership(bookmarkId, listId, member) {
     }
     return { ok: true, message: null };
   } catch (error) {
-    return { ok: false, message: errorMessage(error) };
+    return { ok: false, message: toErrorMessage(error) };
   }
 }

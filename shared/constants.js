@@ -87,7 +87,6 @@ export const MESSAGE_TYPES = Object.freeze({
   testConnection: "testConnection",
   retryManualReview: "retryManualReview",
   markManualReviewClosed: "markManualReviewClosed",
-  openHistoryItem: "openHistoryItem",
   archiveClosedHistoryItem: "archiveClosedHistoryItem",
   clearHistory: "clearHistory",
   toggleBookmarkFavourite: "toggleBookmarkFavourite",

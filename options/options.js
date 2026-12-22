@@ -1,4 +1,5 @@
 import { DEFAULT_SETTINGS, MESSAGE_TYPES, STORAGE_KEYS } from "../shared/constants.js";
+import { CAPTURE_ORIGINS } from "../shared/capture.js";
 import { applyDocumentTheme, watchThemeChanges } from "../shared/theme.js";
 import { normalizeSettingsInput, toOriginPattern } from "../shared/utils.js";
 
@@ -32,15 +33,15 @@ watchThemeChanges();
 
 const capturePermissionButton = document.querySelector("#capture-permission-button");
 const capturePermissionStatus = document.querySelector("#capture-permission-status");
-const captureOrigins = ["http://*/*", "https://*/*"];
+
 async function refreshCapturePermission() {
-  const granted = await browser.permissions.contains({ origins: captureOrigins });
+  const granted = await browser.permissions.contains({ origins: CAPTURE_ORIGINS });
   capturePermissionStatus.textContent = granted ? "Complete page access allowed." : "Some images or styles may be unavailable.";
   capturePermissionButton.disabled = granted;
 }
 capturePermissionButton.addEventListener("click", async () => {
   try {
-    await browser.permissions.request({ origins: captureOrigins });
+    await browser.permissions.request({ origins: CAPTURE_ORIGINS });
     await refreshCapturePermission();
   } catch (error) { capturePermissionStatus.textContent = error.message; }
 });

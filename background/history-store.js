@@ -48,12 +48,6 @@ export async function getSettings() {
   return normalizeSettingsInput(rawSettings);
 }
 
-export async function saveSettings(settings) {
-  await browser.storage.local.set({
-    [STORAGE_KEYS.settings]: settings
-  });
-}
-
 export async function getProcessingItems() {
   const state = await readState();
   return state.processingItems;
@@ -136,14 +130,11 @@ export async function retryManualReviewItem(itemId) {
       return;
     }
 
+    // Keep the capture and list/favourite details; drop the failure's own fields.
+    const { failedAt, lastError, ...original } = manualItem;
     nextItem = {
-      ...manualItem,
-      id: manualItem.id,
-      url: manualItem.url,
-      title: manualItem.title,
-      favIconUrl: manualItem.favIconUrl ?? null,
+      ...original,
       requestedAt: Date.now(),
-      sourceWindowId: manualItem.sourceWindowId,
       state: ITEM_STATES.processing,
       attemptCount: manualItem.attemptCount + 1
     };
@@ -270,29 +261,13 @@ export async function recordFavouriteToggleFailure({
   desiredFavouritedState,
   lastError
 }) {
-  const failureItem = {
-    id: generateId(),
+  return addFollowUpFailure(historyItem, {
+    failedAction: MANUAL_REVIEW_ACTIONS.favouriteToggle,
     historyItemId: historyItem.id,
     bookmarkId: historyItem.bookmarkId,
     desiredFavouritedState: Boolean(desiredFavouritedState),
-    url: historyItem.url,
-    title: historyItem.title,
-    favIconUrl: historyItem.favIconUrl ?? null,
-    sourceWindowId: historyItem.sourceWindowId,
-    requestedAt: Date.now(),
-    failedAt: Date.now(),
-    state: ITEM_STATES.failed,
-    failedAction: MANUAL_REVIEW_ACTIONS.favouriteToggle,
-    attemptCount: 1,
     lastError
-  };
-  await updateState((state) => {
-    state.manualReviewItems = sortDescendingBy(
-      [failureItem, ...state.manualReviewItems],
-      "failedAt"
-    );
   });
-  return failureItem;
 }
 
 // The archive itself succeeded but filing the bookmark into the chosen list
@@ -304,21 +279,30 @@ export async function recordListAddFailure({
   listName,
   lastError
 }) {
-  const failureItem = {
-    id: generateId(),
+  return addFollowUpFailure(item, {
+    failedAction: MANUAL_REVIEW_ACTIONS.listAdd,
     bookmarkId,
     listId,
     listName: listName ?? null,
-    url: item.url,
-    title: item.title,
-    favIconUrl: item.favIconUrl ?? null,
-    sourceWindowId: item.sourceWindowId,
-    requestedAt: Date.now(),
-    failedAt: Date.now(),
-    state: ITEM_STATES.failed,
-    failedAction: MANUAL_REVIEW_ACTIONS.listAdd,
-    attemptCount: 1,
     lastError
+  });
+}
+
+// A step after a successful archive failed. The entry gets its own id because
+// the archived page already has a history row under the original one.
+async function addFollowUpFailure(source, details) {
+  const now = Date.now();
+  const failureItem = {
+    id: generateId(),
+    url: source.url,
+    title: source.title,
+    favIconUrl: source.favIconUrl ?? null,
+    sourceWindowId: source.sourceWindowId,
+    requestedAt: now,
+    failedAt: now,
+    state: ITEM_STATES.failed,
+    attemptCount: 1,
+    ...details
   };
   await updateState((state) => {
     state.manualReviewItems = sortDescendingBy(
@@ -375,7 +359,7 @@ export async function pruneHistory() {
 async function updateState(mutator) {
   return withStorageLock(async () => {
     const state = await readState();
-    await mutator(state);
+    mutator(state);
     await browser.storage.local.set(serializeState(state));
     return state;
   });
@@ -399,9 +383,10 @@ async function readState() {
   };
 }
 
+// Settings are read here but never written back: the popup and options page save
+// them directly, outside this lock, so echoing our copy could undo their change.
 function serializeState(state) {
   return {
-    [STORAGE_KEYS.settings]: state.settings,
     [STORAGE_KEYS.processingItems]: state.processingItems,
     [STORAGE_KEYS.manualReviewItems]: state.manualReviewItems,
     [STORAGE_KEYS.historyItems]: state.historyItems

@@ -13,7 +13,12 @@ import {
   refreshIcon,
   watchSystemThemeChanges
 } from "../shared/icon-theme.js";
-import { isEligibleUrl, logDebug, normalizeSettingsInput } from "../shared/utils.js";
+import {
+  isEligibleUrl,
+  logDebug,
+  normalizeSettingsInput,
+  toErrorMessage
+} from "../shared/utils.js";
 import {
   archiveFromClosedHistory,
   enqueueArchiveFromSnapshot,
@@ -143,9 +148,6 @@ function registerListeners() {
       case MESSAGE_TYPES.markManualReviewClosed:
         await markManualReviewItemClosed(message.itemId);
         return { ok: true };
-      case MESSAGE_TYPES.openHistoryItem:
-        await openHistoryItem(message.url);
-        return { ok: true };
       case MESSAGE_TYPES.archiveClosedHistoryItem:
         return await handleArchiveClosedHistoryItem(message.itemId);
       case MESSAGE_TYPES.clearHistory:
@@ -190,17 +192,22 @@ async function runStartupTasks() {
   await resumeProcessingQueue();
 }
 
-async function archiveActiveTab() {
-  const [activeTab] = await browser.tabs.query({
-    active: true,
-    currentWindow: true
-  });
+async function getArchivableActiveTab() {
+  const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
+  return isArchivableTab(tab) ? tab : null;
+}
 
-  if (!Number.isInteger(activeTab?.id) || !isEligibleUrl(activeTab.url ?? "")) {
+function isArchivableTab(tab) {
+  return Number.isInteger(tab?.id) && isEligibleUrl(tab.url ?? "");
+}
+
+async function archiveActiveTab() {
+  const activeTab = await getArchivableActiveTab();
+  if (!activeTab) {
     return;
   }
 
-  const snapshot = (await rememberTab(activeTab)) ?? (await getSnapshot(activeTab.id));
+  const snapshot = rememberTab(activeTab) ?? getSnapshot(activeTab.id);
   if (!snapshot) {
     return;
   }
@@ -212,12 +219,8 @@ async function archiveActiveTab() {
 // tab. The command grants activeTab, so scripting.executeScript can reach the
 // page without a broad host grant. The overlay drives the rest via messages.
 async function presentListPickerOnActiveTab() {
-  const [activeTab] = await browser.tabs.query({
-    active: true,
-    currentWindow: true
-  });
-
-  if (!Number.isInteger(activeTab?.id) || !isEligibleUrl(activeTab.url ?? "")) {
+  const activeTab = await getArchivableActiveTab();
+  if (!activeTab) {
     return;
   }
 
@@ -247,11 +250,11 @@ async function handleGetLists() {
 // sender.tab (the message comes from the content script in the active tab).
 async function handleArchiveCurrentTabToList(message, sender) {
   const tab = sender?.tab;
-  if (!Number.isInteger(tab?.id) || !isEligibleUrl(tab.url ?? "")) {
+  if (!isArchivableTab(tab)) {
     return { ok: false };
   }
 
-  const snapshot = (await rememberTab(tab)) ?? (await getSnapshot(tab.id));
+  const snapshot = rememberTab(tab) ?? getSnapshot(tab.id);
   if (!snapshot) {
     return { ok: false };
   }
@@ -318,8 +321,8 @@ async function notifyArchived(title) {
 }
 
 async function handleTabRemoved(tabId, removeInfo) {
-  const snapshot = await getSnapshot(tabId);
-  await forgetTab(tabId);
+  const snapshot = getSnapshot(tabId);
+  forgetTab(tabId);
 
   if (removeInfo.isWindowClosing) {
     archiveInitiatedCloses.delete(tabId);
@@ -378,10 +381,7 @@ async function retryFavouriteToggleFromManualReview(manualItem) {
     await dismissManualReviewItem(manualItem.id);
     return { ok: true };
   } catch (error) {
-    const message =
-      error instanceof Error && error.message
-        ? error.message
-        : "Karakeep returned an error";
+    const message = toErrorMessage(error);
     await recordManualReviewRetryFailure(manualItem.id, message);
     return { ok: false, message };
   }
@@ -398,10 +398,7 @@ async function retryListAddFromManualReview(manualItem) {
     await dismissManualReviewItem(manualItem.id);
     return { ok: true };
   } catch (error) {
-    const message =
-      error instanceof Error && error.message
-        ? error.message
-        : "Karakeep returned an error";
+    const message = toErrorMessage(error);
     await recordManualReviewRetryFailure(manualItem.id, message);
     return { ok: false, message };
   }
@@ -423,10 +420,7 @@ async function handleToggleBookmarkFavourite(message) {
     return { ok: true };
   } catch (error) {
     const settings = await getSettings();
-    const errorMessage =
-      error instanceof Error && error.message
-        ? error.message
-        : "Karakeep returned an error";
+    const errorMessage = toErrorMessage(error);
     logDebug(
       settings.debugLogging,
       "Favourite toggle failed",
@@ -455,15 +449,4 @@ async function handleArchiveClosedHistoryItem(itemId) {
 
   await waitForProcessing(processingItem.id);
   return { ok: true };
-}
-
-async function openHistoryItem(url) {
-  if (!isEligibleUrl(url)) {
-    return;
-  }
-
-  await browser.tabs.create({
-    url,
-    active: false
-  });
 }

@@ -124,3 +124,23 @@ test("late image loading cannot repaint a cleared warning", async (t) => {
   assert.equal(title(), "Karakeep Quick Archive");
   assert.ok(icons.at(-1).path);
 });
+
+test("spinner frames redraw the icon without repeating the theme lookup or title", async (t) => {
+  const { icon, icons, browser, tick } = await setup(t);
+  let lookups = 0;
+  let titles = 0;
+  browser.theme = { async getCurrent() { lookups += 1; return { colors: { toolbar: "#000000" } }; } };
+  const setTitle = browser.action.setTitle;
+  browser.action.setTitle = async (value) => { titles += 1; return setTitle(value); };
+  await icon.applyIconTheme("system");
+  const finish = icon.beginArchiveProcessing();
+  await tick(0);
+  const before = { lookups, titles, icons: icons.length };
+  for (let index = 0; index < 5; index += 1) await tick(100);
+  assert.equal(icons.length, before.icons + 5);
+  assert.equal(lookups, before.lookups);
+  assert.equal(titles, before.titles);
+  finish(false);
+  await tick(0);
+  assert.equal(titles, before.titles + 1);
+});

@@ -516,9 +516,15 @@ type Settings = {
   karakeepBaseUrl: string;
   karakeepApiKey: string;
   requestTimeoutSeconds: number;
-  historyRetentionDays: number;
+  historyRetentionHours: number;
+  maxHistoryItems: number;
   showFavicons: boolean;
+  iconTheme: "system" | "light" | "dark";
+  theme: "system" | "light" | "dark";
   debugLogging: boolean;
+  monitoringPaused: boolean;
+  archiveFeedbackIcon: boolean;
+  archiveFeedbackNotification: boolean;
 };
 ```
 
@@ -546,7 +552,6 @@ type Settings = {
 /shared/
   constants.js
   utils.js
-  types.js
 /icons/
   icon-16.png
   icon-32.png

@@ -1,3 +1,5 @@
+import { STORAGE_KEYS } from "../shared/constants.js";
+
 // Large blobs live outside storage.local so opening the popup doesn't read or
 // rewrite megabytes of page content. Commit the transaction before closing a tab.
 const DB_NAME = "karakeep-page-captures";
@@ -43,7 +45,10 @@ export async function getCapture(id) {
 export const deleteCapture = (id) => transaction("readwrite", (store) => store.delete(id));
 
 export async function pruneCaptureFiles() {
-  const { processingItems = [], manualReviewItems = [] } = await browser.storage.local.get(["processingItems", "manualReviewItems"]);
+  const { processingItems = [], manualReviewItems = [] } = await browser.storage.local.get([
+    STORAGE_KEYS.processingItems,
+    STORAGE_KEYS.manualReviewItems
+  ]);
   const live = new Set([...processingItems, ...manualReviewItems].map((item) => item.captureId).filter(Boolean));
   const ids = await transaction("readonly", (store) => store.getAllKeys());
   for (const id of ids) {
